@@ -1,97 +1,89 @@
-import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import Package from 'lucide-react-native/icons/package';
+import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 
 import * as repository from '../data/stockRepository';
-import { useWriteQueue } from '../data/useWriteQueue';
-import { itemsToOrder, orderHeadline, orderMessage, type StockItem } from '../domain/stock';
-import { colors, radius } from '../theme';
-import { Button } from '../ui/Button';
-import { Screen } from '../ui/Screen';
-import { Text } from '../ui/Text';
-import { UndoBar } from '../ui/UndoBar';
-import { openWhatsApp } from '../whatsapp';
+import { timeText } from '../domain/movements';
+import { categoriesOf, filterItems, itemsOnTheWay, itemsToOrder, orderHeadline, sortByNeed, type Filter } from '../domain/stock';
+import { Chips, Segments } from '../kit/components/Choices';
+import { useToast } from '../kit/components/Feedback';
+import { SearchField } from '../kit/components/Field';
+import { Screen } from '../kit/components/Screen';
+import { EmptyState } from '../kit/components/States';
+import { Text } from '../kit/components/Text';
+import { Plus, Search } from '../kit/icons';
+import { useTheme } from '../kit/theme/ThemeProvider';
+import { space } from '../kit/theme/tokens';
 import { ItemCard } from './ItemCard';
-import { NewItemForm } from './NewItemForm';
+import { ItemForm, type ItemDraft } from './ItemForm';
+import { useSteadyList } from './useSteadyList';
+import { useStock } from './useStock';
+
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'low', label: 'Low' },
+  { value: 'enough', label: 'Enough' },
+];
+/** With fewer items a search field is only in the way. */
+const SEARCH_FROM = 6;
 
 export function StockScreen() {
-  const db = useSQLiteContext();
-  const { enqueue, problem } = useWriteQueue();
-  const [items, setItems] = useState<StockItem[] | null>(null);
-  const [removed, setRemoved] = useState<StockItem | null>(null);
-  const [addProblem, setAddProblem] = useState<string | null>(null);
-  const [messageProblem, setMessageProblem] = useState<string | null>(null);
+  const router = useRouter();
+  const toast = useToast();
+  const { colors } = useTheme();
+  const { items, change, tap } = useStock();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [category, setCategory] = useState('');
+  const [search, setSearch] = useState('');
+  const [open, setOpen] = useState(false);
+  const [visit, setVisit] = useState(0);
+  useFocusEffect(useCallback(() => setVisit((count) => count + 1), []));
 
-  /** Does the work, then shows what the database holds now. */
-  function change(work: () => Promise<void>) {
-    enqueue(async () => {
-      await work();
-      setItems(await repository.listItems(db));
-    });
+  const toOrder = itemsToOrder(items);
+  const onTheWay = itemsOnTheWay(items).length;
+  const categories = categoriesOf(items);
+  const chosen = categories.includes(category) ? category : '';
+  const shown = useSteadyList(items, (all) => sortByNeed(filterItems(all, filter, chosen, search)), [visit, filter, chosen, search].join('|'));
+
+  async function add(draft: ItemDraft) {
+    setOpen(false);
+    if (await change((db) => repository.addItem(db, draft, timeText(new Date())))) toast({ text: `${draft.name} is in the list.` });
   }
 
-  useEffect(() => {
-    enqueue(async () => setItems(await repository.listItems(db)));
-  }, [db, enqueue]);
-
-  if (!items) return <Screen problem={problem}>{null}</Screen>;
-
-  const low = itemsToOrder(items);
-
-  function sendOrder() {
-    setMessageProblem(null);
-    openWhatsApp(orderMessage(low)).catch(() => setMessageProblem('WhatsApp could not be opened.'));
-  }
+  const details = toOrder.length ? toOrder.map(({ name }) => name).join(', ') : onTheWay ? 'The rest is on the way or above its minimum.' : 'Everything is above its minimum.';
 
   return (
-    <Screen
-      problem={problem ?? messageProblem}
-      footer={
-        removed ? (
-          <UndoBar
-            key={removed.id}
-            message={`${removed.name} is removed.`}
-            onUndo={() => {
-              change(() => repository.restoreItem(db, removed));
-              setRemoved(null);
-            }}
-            onExpire={() => setRemoved(null)}
-          />
-        ) : null
-      }
-    >
-      <Text variant="title" accessibilityRole="header">Shop stock</Text>
-      <View style={{ backgroundColor: colors.ink, borderRadius: radius.card, padding: 16, gap: 4 }}>
-        <Text testID="order-headline" variant="heading" style={{ color: '#fff', fontSize: 21 }}>{orderHeadline(low.length)}</Text>
-        <Text variant="small" style={{ color: '#ffc9a8' }}>
-          {low.map((item) => item.name).join(', ') || 'Everything is above its minimum.'}
-        </Text>
-        {low.length > 0 ? (
-          <Button label="Send order list" small style={{ alignSelf: 'flex-start', marginTop: 8 }} onPress={sendOrder} />
-        ) : null}
-      </View>
-
-      {items.map((item) => (
-        <ItemCard
-          key={item.id}
-          item={item}
-          onChange={(amount) => change(() => repository.changeQuantity(db, item.id, amount))}
-          onRemove={() => {
-            change(() => repository.removeItem(db, item.id));
-            setRemoved(item);
-          }}
-        />
-      ))}
-
-      <NewItemForm
-        problem={addProblem}
-        onAdd={(item) =>
-          change(async () => {
-            const added = await repository.addItem(db, item);
-            setAddProblem(added ? null : `${item.name} is already in the list.`);
-          })
+    <>
+      <Screen
+        title="Shop stock"
+        hero={
+          items.length ? (
+            <View style={{ gap: space.xs }}>
+              <Text testID="order-headline" variant="title" color={colors.onHero}>{orderHeadline(toOrder.length)}</Text>
+              <Text color={colors.onHeroMute} numberOfLines={3}>{details}</Text>
+            </View>
+          ) : null
         }
-      />
-    </Screen>
+        fab={items.length ? { label: 'New item', icon: Plus, onPress: () => setOpen(true) } : undefined}
+        list={{
+          data: shown,
+          keyOf: ({ id }) => String(id),
+          renderItem: ({ item }) => <ItemCard item={item} onOpen={() => router.push(`/item/${item.id}`)} onTap={(pieces) => tap(item, pieces)} />,
+          empty: items.length ? (
+            <EmptyState icon={search ? Search : Package} title="Nothing here" text={search ? 'No item fits these words.' : filter === 'low' ? 'No item is below its minimum.' : 'No item fits this choice.'} />
+          ) : (
+            <EmptyState icon={Package} title="Your list is empty" text="Add what you sell or use, with the number below which you want to order." action={{ label: 'Add the first item', onPress: () => setOpen(true) }} />
+          ),
+        }}
+      >
+        {items.length ? <Segments label="Show" options={FILTERS} value={filter} onChange={setFilter} /> : null}
+        {categories.length > 1 ? (
+          <Chips label="Category" options={categories.map((value) => ({ value, label: value }))} value={chosen || null} onChange={(next) => setCategory(next === chosen ? '' : next)} />
+        ) : null}
+        {items.length >= SEARCH_FROM || search ? <SearchField label="Search an item" value={search} onChange={setSearch} /> : null}
+      </Screen>
+      <ItemForm open={open} items={items} onClose={() => setOpen(false)} onSave={add} />
+    </>
   );
 }

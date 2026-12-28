@@ -2,11 +2,11 @@
   "expo": {
     "name": "Shop Stock",
     "slug": "shop-stock",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
-    "backgroundColor": "#fff4e6",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#ffd9b0",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.portfolioapps.shopstock"
@@ -23,7 +23,21 @@
     },
     "plugins": [
       "expo-font",
-      "expo-sqlite"
-    ]
+      "expo-sqlite",
+      "expo-router",
+      "expo-sharing",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/android-icon-foreground.png",
+          "imageWidth": 220,
+          "backgroundColor": "#ffd9b0"
+        }
+      ]
+    ],
+    "scheme": "shopstock",
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }
